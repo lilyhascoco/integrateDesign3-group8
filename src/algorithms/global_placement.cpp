@@ -885,6 +885,19 @@ void GlobalPlacer::run(const PlacementDB& db, PlacementState* state) {
                       << "  overflow=" << tau * 100.0 << "%  lambda=" << lambda
                       << '\n';
         }
+
+        // Optional observation hook. Only when a callback is installed do we
+        // mirror the current iterate into the state; without it there is no
+        // per-iteration work and the run is byte-for-byte identical to before.
+        if (config_.iteration_callback) {
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                const Node& node = nodes[i];
+                if (node.is_cell && !node.fixed) {
+                    state->set_pos(node.cell_id, pos_x[i], pos_y[i]);
+                }
+            }
+            config_.iteration_callback(static_cast<int>(iteration + 1), *state, hpwl, tau);
+        }
     }
 
     stats_.iterations = performed_iterations;
@@ -901,6 +914,13 @@ void GlobalPlacer::run(const PlacementDB& db, PlacementState* state) {
     stats_.final_overflow = tau;
     stats_.final_hpwl = compute_hpwl(db, pos_x, pos_y);
     stats_.final_lambda = lambda;
+
+    // Guarantee a final observation of the returned placement so the last
+    // animation frame matches the static plot exactly.
+    if (config_.iteration_callback) {
+        config_.iteration_callback(static_cast<int>(performed_iterations), *state,
+                                   stats_.final_hpwl, stats_.final_overflow);
+    }
 }
 
 }  // namespace plc
