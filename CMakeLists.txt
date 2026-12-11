@@ -31,7 +31,11 @@ add_executable(placer
     src/parser/pl_parser.cpp
     src/parser/scl_parser.cpp
     src/parser/wts_parser.cpp
+    src/visualization/animation_recorder.cpp
     src/visualization/cimg_visualizer.cpp
+    src/visualization/layout_heatmap.cpp
+    src/visualization/plot_camera.cpp
+    src/visualization/video_encoder.cpp
 )
 
 target_include_directories(placer PRIVATE include)
@@ -57,6 +61,15 @@ else()
         "CImg.h was not found: --plot will report an actionable error. "
         "Install cimg-dev (Ubuntu) or provide CImg.h and reconfigure CMake.")
     target_compile_definitions(placer PRIVATE PLC_HAS_CIMG=0 PLC_HAS_PNG=0)
+endif()
+
+find_program(FFMPEG_EXECUTABLE ffmpeg)
+if(FFMPEG_EXECUTABLE)
+    message(STATUS "ffmpeg found: ${FFMPEG_EXECUTABLE}")
+    file(TO_CMAKE_PATH "${FFMPEG_EXECUTABLE}" FFMPEG_EXECUTABLE_POSIX)
+    target_compile_definitions(placer PRIVATE PLC_FFMPEG_PATH="${FFMPEG_EXECUTABLE_POSIX}")
+else()
+    message(STATUS "ffmpeg not found at configure time; runtime falls back to PATH lookup")
 endif()
 
 include(CTest)

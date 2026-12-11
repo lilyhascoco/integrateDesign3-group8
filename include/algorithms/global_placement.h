@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 
 #include "database/placement_db.h"
 
@@ -16,6 +17,16 @@ struct GlobalPlacementConfig {
     std::size_t max_bins = 512;       // upper bound of the m x m bin grid
     unsigned seed = 2024u;
     bool verbose = true;
+
+    // Optional, read-only observation hook. When set, it is invoked after every
+    // completed iteration (iter is the 1-based iteration count) and once more
+    // after the loop with the final state, so the last observation always
+    // matches the returned placement. It receives a read-only view and must not
+    // mutate the placement. Empty by default: the placer then performs no extra
+    // per-iteration work at all.
+    std::function<void(int iter, const PlacementState& state, double hpwl,
+                       double density_overflow)>
+        iteration_callback;
 };
 
 struct GlobalPlacementStats {

@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -18,9 +19,23 @@
 #include "io/summary_writer.h"
 #include "metrics/hpwl.h"
 #include "parser/bookshelf_loader.h"
+#include "visualization/animation_recorder.h"
 #include "visualization/cimg_visualizer.h"
 
 namespace {
+
+// Animation flags. Disabled by default: without --plot-anim the run path is
+// unchanged and no frame directory is created.
+struct AnimationCliOptions {
+    bool enabled = false;
+    std::string path;
+    std::size_t every = 5;
+    std::size_t max_frames = 400;
+    int fps = 15;
+    std::size_t width = 0;  // 0 inherits --plot-width
+    int crf = 18;
+    bool keep_frames = false;
+};
 
 struct Options {
     std::string method = "random", output;
@@ -29,6 +44,7 @@ struct Options {
     bool run_gp = false;          // task 5: run global placement after initializer
     std::string plot;
     plc::PlotOptions plot_options;
+    AnimationCliOptions anim;
     std::size_t compare_timeout_ms = 0;  // 0 disables compare preflight timeout.
     plc::ClusteringConfig clustering;
     plc::GlobalPlacementConfig gp_config;
@@ -54,6 +70,9 @@ void usage(const char* program) {
               << "  --check-only  --output result.pl\n"
               << "  --plot image.png|image.bmp  --plot-width N  --plot-margin N\n"
               << "  --plot-rows|--no-plot-rows  --plot-nets\n"
+              << "  --plot-anim out.mp4  --plot-anim-every N  --plot-anim-max-frames N\n"
+              << "  --plot-anim-fps N  --plot-anim-width N  --plot-anim-crf N\n"
+              << "  --plot-anim-keep-frames\n"
               << "\n"
               << "Task 4: --method random|cluster|quadratic each produce an initial placement.\n"
               << "        --method compare runs all three independently.\n"
@@ -64,7 +83,8 @@ void usage(const char* program) {
               << "        Tunables: --iterations, --target-density, --target-overflow, --bins, --quiet.\n"
               << "\n"
               << "  --output result.pl exports the placement (after GP when --global is on).\n"
-              << "  compare exports become result.<method>.pl; SA is applied per initializer.\n";
+              << "  compare exports become result.<method>.pl; SA is applied per initializer.\n"
+              << "  --plot-anim captures a bin-occupancy heat map and encodes an MP4 (needs --global).\n";
 }
 
 Options parse(int argc, char** argv) {
@@ -96,6 +116,23 @@ Options parse(int argc, char** argv) {
         else if (arg == "--plot-rows") o.plot_options.draw_rows = true;
         else if (arg == "--no-plot-rows") o.plot_options.draw_rows = false;
         else if (arg == "--plot-nets") o.plot_options.draw_nets = true;
+        else if (arg == "--plot-anim") { o.anim.enabled = true; o.anim.path = value(); }
+        else if (arg == "--plot-anim-every") {
+            o.anim.every = number();
+            if (o.anim.every == 0) throw std::invalid_argument("--plot-anim-every must be positive");
+        } else if (arg == "--plot-anim-max-frames") {
+            o.anim.max_frames = number();
+            if (o.anim.max_frames == 0) throw std::invalid_argument("--plot-anim-max-frames must be positive");
+        } else if (arg == "--plot-anim-fps") {
+            const std::size_t fps = number();
+            if (fps == 0 || fps > 240) throw std::invalid_argument("--plot-anim-fps must be in 1..240");
+            o.anim.fps = static_cast<int>(fps);
+        } else if (arg == "--plot-anim-width") o.anim.width = number();
+        else if (arg == "--plot-anim-crf") {
+            const std::size_t crf = number();
+            if (crf > 51) throw std::invalid_argument("--plot-anim-crf must be in 0..51");
+            o.anim.crf = static_cast<int>(crf);
+        } else if (arg == "--plot-anim-keep-frames") o.anim.keep_frames = true;
         else if (arg == "--seed") {
             auto n = number();
             if (n > std::numeric_limits<unsigned>::max()) throw std::invalid_argument("Seed out of range");
@@ -218,6 +255,22 @@ std::string plot_path(const Options& options, const std::string& method,
     return (path.parent_path() / (stem + path.extension().string())).string();
 }
 
+// Output path for the animation. Only appends ".mp4" when the user gave no
+// extension, so a ".mp4" path never becomes ".mp4.mp4". compare adds a
+// per-method suffix so the three methods never overwrite each other.
+std::string animation_path(const Options& options, const std::string& method) {
+    std::filesystem::path path(options.anim.path);
+    if (path.empty()) return {};
+    if (path.extension().empty()) {
+        path += ".mp4";
+    }
+    std::string stem = path.stem().string();
+    if (options.method == "compare") {
+        stem += "_" + method;
+    }
+    return (path.parent_path() / (stem + path.extension().string())).string();
+}
+
 void plot_stage(const plc::PlacementDB& db, const plc::PlacementState& state,
                 const Options& options, const std::string& method,
                 const std::string& stage, bool is_final) {
@@ -286,6 +339,24 @@ MethodSummary run_method(const plc::PlacementDB& db, const Options& options,
         // Reuse the initializer's seed if not explicitly overridden
         gp_cfg.seed = (gp_cfg.seed == plc::GlobalPlacementConfig{}.seed)
                           ? options.seed : gp_cfg.seed;
+
+        // Animation is opt-in and strictly read-only: it only observes the
+        // iterations through a callback and never perturbs the placement.
+        std::unique_ptr<plc::AnimationRecorder> recorder;
+        if (options.anim.enabled) {
+            plc::AnimationOptions anim;
+            anim.output_path = animation_path(options, method);
+            anim.every = options.anim.every;
+            anim.max_frames = options.anim.max_frames;
+            anim.fps = options.anim.fps;
+            anim.crf = options.anim.crf;
+            anim.width = options.anim.width ? options.anim.width : options.plot_options.width;
+            anim.margin = options.plot_options.margin;
+            anim.keep_frames = options.anim.keep_frames;
+            anim.planned_iterations = gp_cfg.max_iterations;
+            recorder = std::make_unique<plc::AnimationRecorder>(db, anim);
+            gp_cfg.iteration_callback = recorder->callback();
+        }
         plc::GlobalPlacer gp(gp_cfg);
         gp.run(db, &state);
         const auto gp_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gp_begin).count();
@@ -302,7 +373,18 @@ MethodSummary run_method(const plc::PlacementDB& db, const Options& options,
             << "\n    Runtime: " << std::setprecision(3) << gp_ms << " ms\n";
         hpwl = gs.final_hpwl;  // update for SA below
         validate(db, state);
-        plot_stage(db, state, options, method, "global", !options.sa);
+        if (recorder) {
+            // The final static plot shares the animation camera, so the last
+            // frame and the static image use the exact same scale/origin.
+            const std::string path = plot_path(options, method, "global", !options.sa);
+            if (!path.empty()) {
+                plc::CImgVisualizer{}.write_cells(db, state, path, options.plot_options,
+                                                  recorder->camera());
+            }
+            recorder->finish(state, gs.iterations);
+        } else {
+            plot_stage(db, state, options, method, "global", !options.sa);
+        }
     }
 
     export_initial(db, state, options, method);
@@ -334,6 +416,9 @@ int main(int argc, char** argv) {
     if (argc < 2) { usage(argv[0]); return 1; }
     try {
         const auto options = parse(argc, argv);
+        if (options.anim.enabled && !options.run_gp) {
+            std::cerr << "Note: --plot-anim only applies to --global; no animation will be produced.\n";
+        }
         auto result = plc::BookshelfLoader{}.load_from_aux(argv[1]);
         plc::SummaryWriter writer;
         if (!result.report.ok()) { writer.write_validation_report(result.report, std::cout); return 2; }

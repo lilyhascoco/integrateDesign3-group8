@@ -5,6 +5,7 @@
 
 #include "database/placement_state.h"
 #include "database/placement_db.h"
+#include "visualization/plot_camera.h"
 
 namespace plc {
 
@@ -22,10 +23,19 @@ public:
     static bool png_supported();
     static std::string default_extension();
 
+    // Default framing: the camera is derived from the current placement.
     void write(const PlacementDB& db,
                const PlacementState& state,
                const std::string& output_path,
                const PlotOptions& options) const;
+
+    // Same per-cell rendering with an explicit, caller-owned camera. Used so
+    // that the final static plot can share the animation camera exactly.
+    void write_cells(const PlacementDB& db,
+                     const PlacementState& state,
+                     const std::string& output_path,
+                     const PlotOptions& options,
+                     const PlotCamera& camera) const;
 };
 
 }  // namespace plc
