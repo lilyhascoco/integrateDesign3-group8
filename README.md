@@ -117,6 +117,20 @@ sample 是一个只有 2 个可移动单元、核心区高度等于单元高度�
 ./build/placer benchmarks/sample/sample.aux --global --iterations 200 --target-overflow 0.3
 ```
 
+## 全局布局动态可视化
+
+在 Ubuntu/Debian 安装 `cimg-dev`、`libpng-dev` 和 `ffmpeg`，再重新配置及构建：
+
+```bash
+./build/placer benchmarks/adaptec1/adaptec1.aux --global --quiet \
+  --plot-anim out/adaptec1.mp4 --plot-anim-every 3 --plot-anim-fps 10 \
+  --plot out/adaptec1.png --output out/adaptec1.gp.pl
+```
+
+视频首帧是初始化布局结果，末帧是全局布局结束时的状态。红色矩形表示固定节点，紫色矩形表示可移动宏块。背景颜色表示可移动标准单元在各网格中的面积覆盖率，跨帧使用同一色阶，200% 及以上使用同一饱和色。该覆盖率用于观察单元分布，求解器另行计算用于停止判断的密度溢出率。
+
+`--plot-anim-max-frames` 限制总帧数，预算至少为两帧时保留起止状态，预算为一帧时仅保留末帧。`--plot-anim-keep-frames` 可保留编码前的原始帧。未安装 libpng 时，静态图可用 `.bmp`，动画也会使用 BMP 中间帧。
+
 ## Tests
 
 ```bash

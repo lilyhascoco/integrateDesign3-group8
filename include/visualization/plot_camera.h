@@ -53,11 +53,6 @@ constexpr std::size_t kMaximumImageHeight = 4096;
 // Existing static-plot framing: core union every cell's current bounding box.
 PlotRegion chip_region(const PlacementDB& db, const PlacementState& state);
 
-// Fixed animation framing: core union every cell's bounding box at the stored
-// initial placement. This already contains all fixed terminals and never
-// changes between frames.
-PlotRegion animation_region(const PlacementDB& db);
-
 // Reproduces the original plot geometry (width/margin/scale rules). When
 // even_dimensions is true the width and height are forced even, which the
 // yuv420p encoder requires; this is used for the animation frames and for the

@@ -84,7 +84,7 @@ void usage(const char* program) {
               << "\n"
               << "  --output result.pl exports the placement (after GP when --global is on).\n"
               << "  compare exports become result.<method>.pl; SA is applied per initializer.\n"
-              << "  --plot-anim captures a bin-occupancy heat map and encodes an MP4 (needs --global).\n";
+              << "  --plot-anim records standard-cell occupancy and macro/fixed geometry (needs --global).\n";
 }
 
 Options parse(int argc, char** argv) {
@@ -354,8 +354,9 @@ MethodSummary run_method(const plc::PlacementDB& db, const Options& options,
             anim.margin = options.plot_options.margin;
             anim.keep_frames = options.anim.keep_frames;
             anim.planned_iterations = gp_cfg.max_iterations;
-            recorder = std::make_unique<plc::AnimationRecorder>(db, anim);
+            recorder = std::make_unique<plc::AnimationRecorder>(db, state, anim);
             gp_cfg.iteration_callback = recorder->callback();
+            gp_cfg.iteration_callback_every = recorder->stride();
         }
         plc::GlobalPlacer gp(gp_cfg);
         gp.run(db, &state);

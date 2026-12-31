@@ -38,7 +38,7 @@ std::filesystem::path unique_frame_directory() {
              << counter.fetch_add(1);
         const std::filesystem::path candidate = base / name.str();
         std::error_code ec;
-        if (std::filesystem::create_directories(candidate, ec) || std::filesystem::exists(candidate)) {
+        if (std::filesystem::create_directory(candidate, ec)) {
             return candidate;
         }
     }
@@ -47,46 +47,39 @@ std::filesystem::path unique_frame_directory() {
 
 }  // namespace
 
-AnimationRecorder::AnimationRecorder(const PlacementDB& db, const AnimationOptions& options)
-    : db_(&db), options_(options) {
+AnimationRecorder::AnimationRecorder(const PlacementDB& db, const PlacementState& initial_state,
+                                     const AnimationOptions& options)
+    : options_(options),
+      camera_(make_plot_camera(chip_region(db, initial_state), options.width, options.margin, true)),
+      heatmap_(db, initial_state, camera_) {
     if (!CImgVisualizer::is_available()) {
         throw std::runtime_error(
-            "Animation requires CImg for heat-map frames: install cimg-dev (Ubuntu) or provide "
+            "Animation requires CImg: install cimg-dev (Ubuntu) or provide "
             "CImg.h, then reconfigure CMake");
     }
     frame_extension_ = CImgVisualizer::default_extension();
-    heatmap_options_.max_bins = std::max<std::size_t>(1, options.heatmap_max_bins);
-    heatmap_options_.draw_rows = false;
-
-    const PlotRegion region = animation_region(db);
-    camera_ = make_plot_camera(region, options.width, options.margin, true);
-
-    // Presize the thinning stride from the GP iteration upper bound. Actual
-    // iterations never exceed it, so the projected count below is an upper
-    // bound and the hard cap holds. One slot is reserved for the final frame.
+    options_.max_frames = std::max<std::size_t>(1, options.max_frames);
     const std::size_t every = std::max<std::size_t>(1, options.every);
-    const std::size_t max_frames = std::max<std::size_t>(1, options.max_frames);
     const std::size_t planned = std::max<std::size_t>(1, options.planned_iterations);
-    const std::size_t budget = max_frames >= 2 ? max_frames - 1 : 0;
-    std::size_t stride = every;
-    if (budget == 0) {
-        stride = planned + every;  // keep only the final frame
-    } else {
-        while ((planned + stride - 1) / stride > budget) {
-            stride += every;
-        }
+    const std::size_t eligible = (planned - 1) / every;
+    if (options_.max_frames > 2 && eligible > 0) {
+        const std::size_t budget = options_.max_frames - 2;
+        const std::size_t thinning = eligible / budget + (eligible % budget != 0);
+        stride_ = every * thinning;
     }
-    stride_ = stride;
 
     frame_directory_ = unique_frame_directory().string();
+    if (options_.max_frames > 1) {
+        capture(initial_state, 0);
+    }
 }
 
 std::function<void(int, const PlacementState&, double, double)> AnimationRecorder::callback() {
     return [this](int iter, const PlacementState& state, double, double) {
-        if (iter <= 0 || iter == last_written_iteration_) {
-            return;
-        }
-        if (static_cast<std::size_t>(iter) % stride_ != 0) {
+        // Reserve the final slot for finish(), including when GP stops early.
+        if (iter <= 0 || static_cast<std::size_t>(iter) == last_written_iteration_ ||
+            frames_written_ >= options_.max_frames - 1 ||
+            static_cast<std::size_t>(iter) >= options_.planned_iterations) {
             return;
         }
         capture(state, static_cast<std::size_t>(iter));
@@ -94,7 +87,7 @@ std::function<void(int, const PlacementState&, double, double)> AnimationRecorde
 }
 
 void AnimationRecorder::capture(const PlacementState& state, std::size_t iteration) {
-    if (frames_written_ >= std::max<std::size_t>(1, options_.max_frames)) {
+    if (frames_written_ >= options_.max_frames) {
         return;
     }
     const std::filesystem::path path =
@@ -102,7 +95,7 @@ void AnimationRecorder::capture(const PlacementState& state, std::size_t iterati
         ("frame_" + zero_padded(frames_written_ + 1, 5) + frame_extension_);
 
     const auto begin = std::chrono::steady_clock::now();
-    write_heatmap_frame(*db_, state, camera_, path.string(), heatmap_options_);
+    heatmap_.write_frame(state, path.string());
     render_ms_ += elapsed_ms(begin);
 
     std::error_code ec;
@@ -111,7 +104,7 @@ void AnimationRecorder::capture(const PlacementState& state, std::size_t iterati
         frame_bytes_ += static_cast<std::size_t>(size);
     }
     ++frames_written_;
-    last_written_iteration_ = static_cast<int>(iteration);
+    last_written_iteration_ = iteration;
 }
 
 bool AnimationRecorder::finish(const PlacementState& final_state, std::size_t final_iteration) {
@@ -121,7 +114,7 @@ bool AnimationRecorder::finish(const PlacementState& final_state, std::size_t fi
     finished_ = true;
 
     // Guarantee the last frame matches the final placement (and the static plot).
-    if (frames_written_ == 0 || last_written_iteration_ != static_cast<int>(final_iteration)) {
+    if (frames_written_ == 0 || last_written_iteration_ != final_iteration) {
         capture(final_state, final_iteration);
     }
     if (frames_written_ == 0) {
