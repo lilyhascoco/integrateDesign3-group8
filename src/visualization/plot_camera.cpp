@@ -44,13 +44,6 @@ PlotRegion chip_region(const PlacementDB& db, const PlacementState& state) {
     return region;
 }
 
-PlotRegion animation_region(const PlacementDB& db) {
-    if (db.init_state.size() < db.design.cells.size()) {
-        throw std::runtime_error("Cannot animate: initial placement state is incomplete");
-    }
-    return chip_region(db, db.init_state);
-}
-
 PlotCamera make_plot_camera(const PlotRegion& region, std::size_t width,
                             std::size_t margin, bool even_dimensions) {
     const double region_width = region.ux - region.lx;

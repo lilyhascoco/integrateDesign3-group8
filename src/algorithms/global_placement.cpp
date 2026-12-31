@@ -886,10 +886,9 @@ void GlobalPlacer::run(const PlacementDB& db, PlacementState* state) {
                       << '\n';
         }
 
-        // Optional observation hook. Only when a callback is installed do we
-        // mirror the current iterate into the state; without it there is no
-        // per-iteration work and the run is byte-for-byte identical to before.
-        if (config_.iteration_callback) {
+        // Synchronize the coordinates only when an observer samples this iteration.
+        if (config_.iteration_callback && config_.iteration_callback_every != 0 &&
+            performed_iterations % config_.iteration_callback_every == 0) {
             for (std::size_t i = 0; i < nodes.size(); ++i) {
                 const Node& node = nodes[i];
                 if (node.is_cell && !node.fixed) {
@@ -915,8 +914,7 @@ void GlobalPlacer::run(const PlacementDB& db, PlacementState* state) {
     stats_.final_hpwl = compute_hpwl(db, pos_x, pos_y);
     stats_.final_lambda = lambda;
 
-    // Guarantee a final observation of the returned placement so the last
-    // animation frame matches the static plot exactly.
+    // Report the returned placement, even when termination falls between samples.
     if (config_.iteration_callback) {
         config_.iteration_callback(static_cast<int>(performed_iterations), *state,
                                    stats_.final_hpwl, stats_.final_overflow);

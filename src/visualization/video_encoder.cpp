@@ -111,6 +111,8 @@ int run_process(const std::vector<std::string>& args, std::string* output) {
         std::filesystem::temp_directory_path() /
         ("plc_ffmpeg_" + std::to_string(static_cast<long long>(stamp)) + ".log");
 
+    // Flush placement summaries before redirecting the child process output.
+    std::fflush(nullptr);
     const int saved_out = _dup(_fileno(stdout));
     const int saved_err = _dup(_fileno(stderr));
     const int fd = _open(log_path.string().c_str(), _O_CREAT | _O_WRONLY | _O_TRUNC,
